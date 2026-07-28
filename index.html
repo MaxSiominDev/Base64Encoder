@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- CSP forbids every network request: nothing typed here can leave the page -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Base64 encode / decode</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #faf9f7;
+    --fg: #201d1a;
+    --muted: #7d7568;
+    --border: #d9d4cb;
+    --field: #ffffff;
+    --error: #b3261e;
+    --star: #e79ab5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1a17;
+      --fg: #e8e4dd;
+      --muted: #97907f;
+      --border: #423d36;
+      --field: #26231f;
+      --error: #f2857c;
+      --star: #a2647d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 14px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  .stars {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+    pointer-events: none;
+    stroke: var(--star);
+  }
+  main {
+    max-width: 40rem;
+    margin: 0 auto;
+    padding: 3.5rem 1.25rem 4rem;
+  }
+  h1 {
+    margin: 0 0 .375rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  .note { margin: 0 0 2.25rem; color: var(--muted); }
+  label {
+    display: block;
+    margin-bottom: .5rem;
+    font-size: .6875rem;
+    font-weight: 600;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  textarea {
+    display: block;
+    width: 100%;
+    min-height: 11rem;
+    resize: vertical;
+    padding: .75rem .875rem;
+    background: var(--field);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font: inherit;
+  }
+  textarea:focus { outline: none; border-color: var(--fg); }
+  textarea::placeholder { color: var(--muted); opacity: .6; }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin: .875rem 0 1.75rem;
+  }
+  button {
+    padding: .5625rem 1.125rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--field);
+    color: var(--fg);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  button:active { transform: translateY(1px); }
+  button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  .primary { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+  .primary:hover { opacity: .85; border-color: var(--fg); }
+  #status { margin-left: auto; color: var(--error); }
+</style>
+</head>
+<body>
+<svg class="stars" aria-hidden="true">
+  <defs>
+    <pattern id="magen-david" width="120" height="120" patternUnits="userSpaceOnUse">
+      <g fill="none" stroke-width="1.1">
+        <g opacity=".75">
+          <polygon points="24,21 30.1,31.5 17.9,31.5"/>
+          <polygon points="24,35 17.9,24.5 30.1,24.5"/>
+        </g>
+        <g opacity=".55" transform="rotate(18 86 62)">
+          <polygon points="86,56.5 90.8,64.8 81.2,64.8"/>
+          <polygon points="86,67.5 81.2,59.3 90.8,59.3"/>
+        </g>
+        <g opacity=".45" transform="rotate(-14 40 96)">
+          <polygon points="40,91.5 43.9,98.3 36.1,98.3"/>
+          <polygon points="40,100.5 36.1,93.8 43.9,93.8"/>
+        </g>
+        <g opacity=".6" transform="rotate(25 102 14)">
+          <polygon points="102,8 107.2,17 96.8,17"/>
+          <polygon points="102,20 96.8,11 107.2,11"/>
+        </g>
+      </g>
+    </pattern>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#magen-david)"/>
+</svg>
+<main>
+  <h1>Base64 encode / decode</h1>
+
+  <label for="input">Input</label>
+  <textarea id="input" placeholder="Text or Base64" spellcheck="false" autofocus></textarea>
+
+  <div class="row">
+    <button id="encode-btn" class="primary">Encode</button>
+    <button id="decode-btn" class="primary">Decode</button>
+    <button id="clear-btn">Clear</button>
+    <span id="status" role="status"></span>
+  </div>
+
+  <label for="output">Output</label>
+  <textarea id="output" placeholder="Result" spellcheck="false" readonly></textarea>
+
+  <div class="row">
+    <button id="copy-btn">Copy output</button>
+  </div>
+</main>
+<script>
+  const input = document.getElementById('input');
+  const output = document.getElementById('output');
+  const statusEl = document.getElementById('status');
+  const copyBtn = document.getElementById('copy-btn');
+
+  function encodeText(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  }
+
+  // tolerates line wraps, missing padding and the URL-safe alphabet
+  function decodeText(base64) {
+    let cleaned = base64.replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    cleaned += '='.repeat((4 - cleaned.length % 4) % 4);
+    const binary = atob(cleaned);
+    return new TextDecoder().decode(Uint8Array.from(binary, c => c.charCodeAt(0)));
+  }
+
+  function run(convert) {
+    statusEl.textContent = '';
+    try {
+      output.value = convert(input.value);
+      if (output.value.includes('�')) {
+        statusEl.textContent = 'Decoded data is not UTF-8 text, � marks lost bytes';
+      }
+    } catch {
+      output.value = '';
+      statusEl.textContent = 'Not valid Base64';
+    }
+  }
+
+  document.getElementById('encode-btn').addEventListener('click', () => run(encodeText));
+  document.getElementById('decode-btn').addEventListener('click', () => run(decodeText));
+
+  document.getElementById('clear-btn').addEventListener('click', () => {
+    input.value = '';
+    output.value = '';
+    statusEl.textContent = '';
+    input.focus();
+  });
+
+  let copyResetTimer;
+  copyBtn.addEventListener('click', async () => {
+    if (!output.value) return;
+    let copied = true;
+    try {
+      await navigator.clipboard.writeText(output.value);
+    } catch {
+      output.select();
+      copied = document.execCommand('copy');
+    }
+    if (!copied) return;
+    copyBtn.textContent = 'Copied';
+    clearTimeout(copyResetTimer);
+    copyResetTimer = setTimeout(() => { copyBtn.textContent = 'Copy output'; }, 1200);
+  });
+</script>
+</body>
+</html>
